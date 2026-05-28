@@ -250,56 +250,131 @@ Signed with `HS256`, expires in **4 hours**. A refresh token (256-char random) i
 
 ---
 
-## 6. User Roles & Admin Model
+## 6. User Types & RBAC Model (Web Admin Portal Ready)
 
-| Role | Description |
-|---|---|
-| `SERVICE_PROVIDER` | Licensed clinician (physiotherapist, OT, speech therapist, etc.) |
-| `CAREGIVER` | Parent/guardian or group organisation managing a CP child |
-| `ADMIN` | Platform administrator — a service provider with superuser access |
+The system uses a **hybrid authorization model** combining:
+1. **UserType** — Base user category (determines core workflow access)
+2. **RBAC Roles** — Granular permissions for web admin portal and extended capabilities
 
-### Admin = Service Provider with ADMIN Role
+### 6.1 User Types (Mobile + Web Foundation)
 
-An Admin **is** a service provider. They:
-1. Register via `POST /auth/register` with `role: ADMIN`
-2. Complete their service provider profile with their professional licence details (same as any SP)
-3. Are automatically **VERIFIED** for clinical actions (they don't need to verify themselves)
-4. Have access to **all** endpoints across **all** roles — the `authorize()` middleware treats `ADMIN` as a superuser that bypasses any role restriction
+| UserType | Description | Primary Interface |
+|---|---|---|
+| `CAREGIVER` | Parent/guardian or group organisation managing a CP child | Mobile-first |
+| `SERVICE_PROVIDER` | Licensed clinician (physiotherapist, OT, speech therapist, dietitian, pharmacist, paediatrician) | Mobile + Web |
+| `ADMIN` | Platform administrator with system management access | Web-first |
 
-This means a single admin account can:
-- Verify / reject / suspend other service providers
-- View all patient data, metrics, assessments
-- Access caregiver chatbot
-- Perform any clinical action a service provider can do
-- View system-wide metrics dashboard
+### 6.2 RBAC Roles (Web Admin Portal Enhancement)
 
-### Creating an Admin Account
+RBAC roles are **only assignable** to `SERVICE_PROVIDER` and `ADMIN` user types. Caregivers cannot receive RBAC roles to maintain separation between clinical/admin functions and family-facing features.
 
+| Role Slug | Description | Assignable To |
+|---|---|---|
+| `ADMIN` | Full platform control — system configuration, user management, RBAC administration | ADMIN, SERVICE_PROVIDER |
+| `IT_SUPPORT` | Technical troubleshooting, user account support | ADMIN, SERVICE_PROVIDER |
+| `SUPPORT_AGENT` | Ticket and customer support | ADMIN, SERVICE_PROVIDER |
+| `EMERGENCY_RESPONSE` | Urgent intervention workflows, emergency patient access | ADMIN, SERVICE_PROVIDER |
+| `CLINICAL_REVIEWER` | Reviews clinical assessments, referrals, and care plans | ADMIN, SERVICE_PROVIDER |
+| `COMMUNITY_MODERATOR` | Moderates community content, groups, and members | ADMIN, SERVICE_PROVIDER |
+| `CONTENT_MANAGER` | Manages FAQs, educational resources, and platform content | ADMIN, SERVICE_PROVIDER |
+| `PROVIDER_VERIFIER` | Verifies service provider licenses and credentials | ADMIN, SERVICE_PROVIDER |
+| `ANALYTICS_MANAGER` | Metrics oversight, reports, and data analytics | ADMIN, SERVICE_PROVIDER |
+| `TELEHEALTH_COORDINATOR` | Manages telehealth operations, integrations, and sessions | ADMIN, SERVICE_PROVIDER |
+
+### 6.3 Authorization Rules
+
+#### For SERVICE_PROVIDER Users:
+- **Default**: Can perform clinical workflows (assessments, referrals, rehab tasks, appointments) after verification
+- **With RBAC Roles**: Gain additional admin portal capabilities based on assigned roles
+  - Example: SERVICE_PROVIDER + `CLINICAL_REVIEWER` role → Can review other providers' assessments
+  - Example: SERVICE_PROVIDER + `PROVIDER_VERIFIER` role → Can verify other providers' licenses
+  - Example: SERVICE_PROVIDER + `ADMIN` role → Full platform control (equivalent to ADMIN userType)
+
+#### For ADMIN Users:
+- **Default**: Can manage system configuration, users, and platform settings
+- **Clinical Workflow Access**: Requires explicit RBAC role assignment to participate in clinical workflows
+  - ADMIN + `CLINICAL_REVIEWER` role → Can review assessments and referrals
+  - ADMIN + No clinical role → Cannot create assessments or perform clinical actions
+- **System Management**: Requires `ADMIN` role for full administrative capabilities
+
+#### For CAREGIVER Users:
+- **Restricted**: Cannot receive any RBAC roles
+- **Access**: Limited to caregiver-specific workflows (patient management, task tracking, community participation)
+- **Rationale**: Maintains clear separation between family/caregiver functions and clinical/administrative functions
+
+### 6.4 Authorization Middleware Behavior
+
+The `authorize()` middleware checks both **userType** and **assigned RBAC roles**:
+
+```javascript
+// Example route protections
+router.get("/admin/users", authorize(["ADMIN"]), handler);           // ADMIN userType OR ADMIN role
+router.post("/assessments", authorize(["SERVICE_PROVIDER"]), handler); // SERVICE_PROVIDER userType with verified status
+router.get("/admin/verification", authorize(["PROVIDER_VERIFIER"]), handler); // Requires specific role
+```
+
+**ADMIN Superuser Bypass** (for backward compatibility):
+- Users with `userType: "ADMIN"` automatically pass role checks for backward compatibility
+- However, for clinical workflows, even ADMIN users should have appropriate roles assigned for audit trail clarity
+
+### 6.5 Creating Admin Accounts
+
+#### Option A: ADMIN UserType (Web-First Admin)
 ```json
 POST /auth/register
 {
-  "fullName": "Dr. Admin User",
+  "fullName": "Platform Administrator",
   "password": "SecurePass123!",
   "phoneNumber": "0244000001",
   "gender": "MALE",
-  "role": "ADMIN",
+  "userType": "ADMIN",
   "otpChannel": "sms"
 }
 ```
+- Best for: Pure administrative staff who won't perform clinical duties
+- Next steps: Assign RBAC roles via admin portal for specific capabilities
 
-After OTP verification, they can immediately complete their SP profile and start managing the platform.
-
-### How `authorize()` works for ADMIN
-
+#### Option B: SERVICE_PROVIDER UserType + ADMIN Role (Clinician-Admin)
+```json
+POST /auth/register
+{
+  "fullName": "Dr. Admin Clinician",
+  "password": "SecurePass123!",
+  "phoneNumber": "0244000002",
+  "gender": "MALE",
+  "userType": "SERVICE_PROVIDER",
+  "otpChannel": "sms"
+}
+// After registration, assign ADMIN role:
+POST /admin/rbac/users/:userId/roles
+{
+  "roleId": "<admin-role-id>",
+  "scopeType": "GLOBAL"
+}
 ```
-authorize(["SERVICE_PROVIDER"])   →  ADMIN passes ✓
-authorize(["CAREGIVER"])          →  ADMIN passes ✓
-authorize(["ADMIN"])              →  ADMIN passes ✓
-authorize(["SERVICE_PROVIDER",
-           "CAREGIVER"])          →  ADMIN passes ✓
+- Best for: Clinicians who need both clinical and administrative access
+- Automatically verified for clinical workflows
+- Gains admin capabilities through role assignment
+
+### 6.6 Bootstrap Process
+
+Initial system setup creates default RBAC roles and permissions:
+
+```bash
+# Seed RBAC roles and permissions
+POST /admin/rbac/seed
+# Or via bootstrap endpoint with secret:
+POST /admin/bootstrap
+{
+  "secret": "<BOOTSTRAP_SECRET>",
+  "userId": "<first-admin-user-id>"  // Optional: auto-assign ADMIN role
+}
 ```
 
-The JWT payload for all roles is: `{ id, email, role }`. For admins, `role` is `"ADMIN"`.
+This creates:
+- 10 default roles (ADMIN, IT_SUPPORT, etc.)
+- 25+ permissions (users.*, provider.*, patient.*, community.*, etc.)
+- Default role-permission mappings
 
 
 ---

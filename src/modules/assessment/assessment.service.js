@@ -16,6 +16,7 @@ import {
 import { generateReferralRecommendations } from "../../services/assessment/referral.engine.js";
 import HttpStatus from "../../utils/http-status.js";
 import { hasRbacRole } from "../../middlewares/auth.js";
+import { getEffectiveAccessLevel, hasFullAccess } from "../../config/clinicalAccessConfig.js";
 
 const TOOL_ALIASES = {
   GMFM88: "GMFM_88",
@@ -186,6 +187,23 @@ const isAdminLikeUser = async (user, roles = ["ADMIN"]) => {
   return user.id ? hasRbacRole(user.id, roles) : false;
 };
 
+/**
+ * Check if user has full clinical access based on profession and RBAC roles
+ * @param {object} serviceProvider - The service provider object with profession
+ * @param {string[]} userRoles - Array of role slugs assigned to the user
+ * @returns {boolean} true if user has full access, false if limited
+ */
+const hasFullClinicalAccess = (serviceProvider, userRoles = []) => {
+  if (!serviceProvider) return false;
+  
+  // ADMIN profession always has full access
+  if (serviceProvider.profession === "ADMIN") return true;
+  
+  // Check effective access level considering RBAC roles
+  const accessLevel = getEffectiveAccessLevel(serviceProvider.profession, userRoles);
+  return accessLevel === 'FULL';
+};
+
 const GMFM_DIMENSIONS = [
   { code: "A", start: 1, end: 17 },
   { code: "B", start: 18, end: 37 },
@@ -314,7 +332,26 @@ class AssessmentService {
     };
   }
 
-  static async canProviderAccessPatient(providerId, patientId) {
+  /**
+   * Check if a provider can access a specific patient's records.
+   * FULL ACCESS providers (e.g., Physiotherapists, Paediatricians) can access all patients.
+   * LIMITED ACCESS providers (e.g., Speech Therapists) can only access assigned patients.
+   * Assignment is determined by existing assessments, referrals, or tasks.
+   * 
+   * @param {string} providerId - Service provider ID
+   * @param {string} patientId - Patient ID
+   * @param {object} serviceProvider - Full service provider object with profession
+   * @param {string[]} userRoles - Array of RBAC role slugs for the user
+   * @returns {boolean} true if access is allowed, false otherwise
+   */
+  static async canProviderAccessPatient(providerId, patientId, serviceProvider = null, userRoles = []) {
+    // If serviceProvider is provided, check access level based on profession and roles
+    if (serviceProvider && hasFullClinicalAccess(serviceProvider, userRoles)) {
+      // FULL ACCESS providers can view all patients
+      return true;
+    }
+
+    // LIMITED ACCESS providers must have an existing relationship with the patient
     const [ownAssessmentsCount, referralCount, taskCount] = await Promise.all([
       prisma.clinicalAssessment.count({
         where: { patientId, providerId },
@@ -732,9 +769,12 @@ class AssessmentService {
 
     const isAdmin = await isAdminLikeUser(user);
     if (!isAdmin) {
+      // Pass serviceProvider and userRoles to check access level
       const canAccess = await AssessmentService.canProviderAccessPatient(
         serviceProvider.id,
         assessment.patientId,
+        serviceProvider,
+        user.roles || [],
       );
       if (!canAccess) {
         throw new gcprError(
@@ -764,9 +804,12 @@ class AssessmentService {
 
     const isAdmin = await isAdminLikeUser(user);
     if (!isAdmin) {
+      // Pass serviceProvider and userRoles to check access level
       const canAccess = await AssessmentService.canProviderAccessPatient(
         serviceProvider.id,
         patientId,
+        serviceProvider,
+        user.roles || [],
       );
       if (!canAccess) {
         throw new gcprError(
@@ -1018,9 +1061,12 @@ class AssessmentService {
 
     const isAdmin = await isAdminLikeUser(user);
     if (!isAdmin) {
+      // Pass serviceProvider and userRoles to check access level
       const canAccess = await AssessmentService.canProviderAccessPatient(
         serviceProvider.id,
         assessment.patientId,
+        serviceProvider,
+        user.roles || [],
       );
       if (!canAccess) {
         throw new gcprError(HttpStatus.FORBIDDEN, "Access to patient denied");

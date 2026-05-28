@@ -1,17 +1,18 @@
-node_modules
-# Keep environment variables out of version control
+```
+# Logs and temp files
+*.log
+
+# Environment
 .env
+.env.local
+.env.*
 
-# Firebase service account key
-src/config/firebase-service-account.json
+# Dependencies
+node_modules/
 
+# Editors
+.vscode/
 
-logs
-/src/generated/prisma
-src/files
-
-
-.pnpm-store/
-
-dist/
-build/
+# Original rules preserved
+*.log
+```

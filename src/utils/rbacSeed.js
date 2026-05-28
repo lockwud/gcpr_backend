@@ -31,6 +31,9 @@ const DEFAULT_ROLES = [
   { slug: "PROVIDER_VERIFIER",      name: "Provider Verifier",        description: "Verifies provider licenses" },
   { slug: "ANALYTICS_MANAGER",      name: "Analytics Manager",        description: "Metrics and analytics oversight" },
   { slug: "TELEHEALTH_COORDINATOR", name: "Telehealth Coordinator",   description: "Manages telehealth operations" },
+  // Clinical Access Level Roles
+  { slug: "CLINICAL_FULL_ACCESS",   name: "Clinical Full Access",     description: "Full access to all patient records and clinical workflows (e.g., Physiotherapists, Paediatricians)" },
+  { slug: "CLINICAL_LIMITED_ACCESS",name: "Clinical Limited Access",  description: "Access only to assigned patients (e.g., Speech Therapists, Occupational Therapists)" },
 ];
 
 const DEFAULT_PERMISSIONS = [
@@ -97,6 +100,9 @@ const ROLE_PERMISSION_MAP = {
   PROVIDER_VERIFIER:      ["provider.list", "provider.read", "provider.verify"],
   ANALYTICS_MANAGER:      ["metrics.system", "metrics.providers"],
   TELEHEALTH_COORDINATOR: ["telehealth.manage"],
+  // Clinical Access Level Roles - permissions are handled at service layer based on profession
+  CLINICAL_FULL_ACCESS:   ["patient.list", "patient.read", "appointment.read", "report.list"],
+  CLINICAL_LIMITED_ACCESS:["patient.read", "appointment.read"],
 };
 
 
